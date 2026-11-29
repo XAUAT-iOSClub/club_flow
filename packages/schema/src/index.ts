@@ -1,2 +1,3 @@
-// @clubflow/schema 入口。zod DSL 契约随编译器计划接入，当前先保证构建产物可用。
-export {};
+// @clubflow/schema 入口：连接器 manifest v1 契约。
+// 工作流 DSL 的 zod 契约随编译器计划接入。
+export * from './connector.js';

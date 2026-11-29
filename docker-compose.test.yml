@@ -1,0 +1,24 @@
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
+    container_name: clubflow-test-pg
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: clubflow
+      POSTGRES_PASSWORD: clubflow
+      POSTGRES_DB: clubflow
+      TZ: Asia/Shanghai
+      PGTZ: UTC
+    ports:
+      - "55432:5432"
+    volumes:
+      - clubflow-test-pg-data:/var/lib/postgresql/data
+      - ./scripts/init-test-db.sql:/docker-entrypoint-initdb.d/10-init-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U clubflow -d clubflow"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  clubflow-test-pg-data:

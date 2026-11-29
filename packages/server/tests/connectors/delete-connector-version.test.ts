@@ -19,7 +19,7 @@ function nextId(label: string): string {
 
 async function createConnector(id: string, version = 1) {
   return prisma.connector.create({
-    data: { id, version, kind: 'http', manifest: { actions: {} } },
+    data: { id, version, kind: 'http', manifest: { actions: {} }, sourceYaml: '' },
   });
 }
 

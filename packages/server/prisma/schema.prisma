@@ -123,12 +123,13 @@ model WorkflowVersion {
 }
 
 model Connector {
-  id        String   // 全名 = {id}.{actionKey}
-  version   Int
-  kind      String // 首版仅 http
-  manifest  Json     @db.JsonB // 含 actions / triggers
-  createdBy String?  @map("created_by")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  id         String   // 全名 = {id}.{actionKey}
+  version    Int
+  kind       String // 首版仅 http
+  manifest   Json     @db.JsonB // 含 actions / triggers / auth
+  sourceYaml String   @map("source_yaml") // 注册时提交的原始 YAML，保留注释与键序
+  createdBy  String?  @map("created_by")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@id([id, version])
   @@map("connectors")

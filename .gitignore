@@ -4,6 +4,8 @@ coverage/
 .env
 .env.*
 !.env.example
+# 本地测试产物（JWKS、签名 token、临时 SQL）
+.local/
 
 # Prisma 生成的 client
 packages/server/src/generated/

@@ -1,0 +1,92 @@
+# 社团官网业务接口：读取策划案、创建活动、退回策划案
+# 使用前先在「密钥」页写入 WEBAPI_TOKEN
+apiVersion: clubflow/connector/v1
+id: api
+version: 1
+title: 社团官网业务接口
+description: 读取策划案、创建活动、退回策划案
+kind: http
+
+egress_allow:
+  - https://www.xauat.site:443
+
+auth:
+  kind: bearer
+  secret: WEBAPI_TOKEN
+
+actions:
+  plan.detail:
+    method: GET
+    path: /api/v1/plans/{planId}
+    input:
+      type: object
+      additionalProperties: false
+      required: [planId]
+      properties:
+        planId:
+          type: string
+    output:
+      type: object
+      required: [planId, name, heldAt, venue, budget]
+      properties:
+        planId:
+          type: string
+        name:
+          type: string
+        heldAt:
+          type: string
+        venue:
+          type: string
+        budget:
+          type: number
+    timeout: 30s
+    retry:
+      max: 2
+      backoff: exponential
+      on: [5xx, timeout]
+    idempotent: true
+
+  activity.create:
+    method: POST
+    path: /api/v1/activities
+    encoding: json
+    headers:
+      Content-Type: application/json
+    input:
+      type: object
+      additionalProperties: false
+      required: [planId]
+      properties:
+        planId:
+          type: string
+        openRegister:
+          type: boolean
+          default: true
+    output:
+      type: object
+      required: [activityId]
+      properties:
+        activityId:
+          type: string
+    timeout: 30s
+    retry:
+      max: 2
+      backoff: exponential
+      on: [5xx, timeout]
+    idempotent: true
+
+  plan.reject:
+    method: POST
+    path: /api/v1/plans/{planId}/reject
+    encoding: json
+    input:
+      type: object
+      required: [planId, comment]
+      properties:
+        planId:
+          type: string
+        comment:
+          type: string
+          maxLength: 500
+    timeout: 30s
+    idempotent: false

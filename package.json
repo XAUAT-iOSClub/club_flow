@@ -4,9 +4,14 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "build": "npm run build --workspaces --if-present",
-    "test": "npm run test --workspaces --if-present",
-    "typecheck": "tsc --noEmit"
+    "build": "npm run build -w @clubflow/schema && npm run build -w @clubflow/server",
+    "test": "npm run build -w @clubflow/schema && npm run test --workspaces --if-present",
+    "test:local": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/local-test.ps1",
+    "db:test:up": "docker compose -f docker-compose.test.yml up -d --wait",
+    "db:test:down": "docker compose -f docker-compose.test.yml down",
+    "db:test:reset": "docker compose -f docker-compose.test.yml down -v && docker compose -f docker-compose.test.yml up -d --wait",
+    "db:test:migrate": "node scripts/migrate-test-db.mjs",
+    "typecheck": "npm run build -w @clubflow/schema && tsc --noEmit"
   },
   "keywords": [],
   "author": "",

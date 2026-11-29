@@ -168,6 +168,19 @@ export async function expireStaleWaits(
   return processed;
 }
 
+// ===== 幂等键清理 =====
+
+/**
+ * 清理超过 24 小时的 idempotency_keys（PRD FR-12.9）。
+ * 幂等键只影响写接口重放，清理失败不影响业务，记录后等下一轮即可。
+ */
+export async function cleanupExpiredIdempotencyKeys(now = new Date()): Promise<number> {
+  const result = await prisma.idempotencyKey.deleteMany({
+    where: { exp: { lt: now } },
+  });
+  return result.count;
+}
+
 // ===== 定时注册 =====
 
 /**
@@ -184,6 +197,9 @@ export function startPartitionMaintenance(): () => Promise<void> {
     }),
     schedule('10 3 * * *', () => prunePartitions().catch(logFailure('清理分区')), {
       name: 'partitions.prune', timezone: TIMEZONE, noOverlap: true,
+    }),
+    schedule('20 3 * * *', () => cleanupExpiredIdempotencyKeys().catch(logFailure('幂等键清理')), {
+      name: 'idempotency.cleanup', timezone: TIMEZONE, noOverlap: true,
     }),
     schedule('* * * * *', () => scanInterruptedRuns().catch(logFailure('崩溃扫描')), {
       name: 'runs.scanInterrupted', timezone: TIMEZONE, noOverlap: true,

@@ -54,28 +54,34 @@ PRD 的 v0.13 只改写了部分章节，**当前文档是混合状态**：
 
 ---
 
-## 3. 仓库现状（2026-11-15）
+## 3. 仓库现状（2026-11-29）
 
-仓库处于**骨架阶段**，尚无业务代码：
+仓库处于「骨架 + 鉴权 / 连接器模板第一阶段」：
 
 ```
 package.json            npm workspaces（server / schema）
 tsconfig.json           ES2022 + NodeNext + strict + noUncheckedIndexedAccess
 .nvmrc                  Node 22
-packages/schema/        @clubflow/schema：zod DSL 契约（入口占位，编译器未接入）
+packages/schema/        @clubflow/schema：connector manifest v1 zod 契约（工作流 DSL 未接入）
 packages/server/        @clubflow/server：引擎本体
-  src/infra/            db.ts（连接池/时区）、json.ts（BigInt 序列化）、partitions.ts（分区维护）、cron.ts（分区定时任务）
-  src/modules/auth/     官网 JWT / JWKS 验签与角色映射（空）
+  src/app.ts            Fastify 应用工厂（CORS、错误体、健康检查、鉴权钩子）
+  src/server.ts         启动入口（启动前校验 JWKS、注册 cron）
+  src/config.ts         环境变量加载与主密钥解析
+  src/http/             错误码与统一错误体
+  src/modules/auth/     JWT/JWKS 验签、rank 映射、默认拒绝 preHandler（已落地）
+  src/modules/connectors/ manifest v1 校验、注册/查询/删除、官网 API/QQ 模板（已落地）
+  src/modules/secrets/  AES-256-GCM 写入/轮换、只写不读（已落地）
   src/modules/compiler/ 解析、三档校验、归一化、冻结版本（空）
   src/modules/runtime/  run-events.ts（事件 seq 分配）；抢占、DAG、SSE 未开始
   src/modules/waits/    通用异步等待与恢复（审批是其中一个场景）（空）
-  src/modules/connectors/ manifest、出站白名单、鉴权、入站 trigger（空）
   src/modules/workflows/ 工作流、草稿、版本、发布与回滚（空）
   src/modules/audit/    审计日志（audit-log.ts 已落地，其余待补）
-  prisma/               11 张表的 schema.prisma + 7 个 SQL 迁移（分区表为手写 DDL）
-  tests/                infra 集成测试（34 个用例，跑在 clubflowtest）
+  prisma/               11 张表 + SQL 迁移（含 source_yaml；分区表为手写 DDL）
+  tests/unit/           鉴权/连接器/密钥/路由纯单元用例（不依赖数据库）
+  tests/                infra 集成测试（需要 TEST_DATABASE_URL）
 docs/PRD-通用工作流引擎.md
-changes/                变更计划（本文件新增）
+docs/PRD-鉴权与连接器模板.md
+changes/                变更计划（含 2026-11-29-auth-connector）
 ```
 
 已知待对齐项：
@@ -83,6 +89,10 @@ changes/                变更计划（本文件新增）
 - 根 `devDependencies` 的 `prisma` 与 `packages/server` 的 `@prisma/client` 已统一到 `^7.10.1`。Prisma 7 需要 driver adapter（`@prisma/adapter-pg`）才能实例化 Client。
 - 根 `package.json` 是 `"type": "commonjs"`，两个 workspace 是 `"type": "module"`；这是合法的分层，但新增根级脚本时注意 ESM/CJS 差异。
 - PRD 提到 `pnpm audit`，但仓库实际使用 **npm workspaces + package-lock.json**。以仓库现状为准，不要引入 pnpm。
+- `connectors.source_yaml` 迁移已在本地 `clubflow` / `clubflowtest` 执行；**生产/共享库尚未执行**，上线前必须备份并单独演练。
+- 集成测试用本地 Docker PostgreSQL（`docker-compose.test.yml`）；一键跑 `npm run test:local`；纯单元测试用 `test:unit`，不加载 `tests/setup.ts`。详见 `docs/LOCAL-TESTING.md`。
+- 官网 B1/B2 未部署时可用本地测试 JWKS 开发；`server.ts` 启动会主动拉 JWKS，拿不到即失败，不降级 PEM。
+- 主 PRD 附录 B 的合并项（新增接口、错误码、manifest 字段、source_yaml、member 权限、签名规范）尚未合并回主 PRD。
 
 ---
 
@@ -167,12 +177,15 @@ changes/                变更计划（本文件新增）
 npm install                 # 安装 workspace 依赖（server 的 postinstall 会自动 prisma generate）
 npm run typecheck           # 类型检查（含 prisma.config.ts / vitest.config.ts）
 npm run build               # 构建两个 workspace
-npm test                    # 按 workspace 聚合跑测试
-npm test -w @clubflow/server # 只跑引擎测试（vitest）
+npm test                    # 按 workspace 聚合跑测试（集成用例需要 TEST_DATABASE_URL）
+npm test -w @clubflow/server # 只跑引擎测试（vitest，含集成）
+npm run -w @clubflow/server test:unit # 纯单元测试，不需要数据库
 npx tsx <file.ts>           # 直接运行 TS
 npm run -w @clubflow/server prisma:generate   # 生成 Prisma Client
 npm run -w @clubflow/server prisma:migrate    # 应用迁移（migrate deploy，禁止 migrate dev）
 ```
+
+`npm test` 会加载 `tests/setup.ts` 并要求 `TEST_DATABASE_URL`；只想跑鉴权/manifest/密钥单元用例时用 `test:unit`。
 
 不要在仓库根目录直接跑 `npx vitest run`：它会连同 `.agents/skills/**` 一起扫描，报 “No test suite found”。用 `npm test` 或进 `packages/server` 再跑。
 
