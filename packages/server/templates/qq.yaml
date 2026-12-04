@@ -1,0 +1,60 @@
+# QQ 机器人（AstrBot）：发送文本消息并接收 HMAC 事件
+# 使用前先写入 QQ_BOT_TOKEN 与 QQ_WEBHOOK_SECRET
+apiVersion: clubflow/connector/v1
+id: qq
+version: 1
+title: QQ 机器人（AstrBot）
+description: 向群聊或私聊发送文本消息
+kind: http
+
+egress_allow:
+  - https://astrbot.example.com:443
+
+auth:
+  kind: bearer
+  secret: QQ_BOT_TOKEN
+
+actions:
+  message.send:
+    method: POST
+    path: /api/v1/im/message
+    encoding: json
+    headers:
+      Content-Type: application/json
+    input:
+      type: object
+      additionalProperties: false
+      required: [target, text]
+      properties:
+        target:
+          type: string
+          description: 群号或 QQ 号
+        text:
+          type: string
+          maxLength: 2000
+    output:
+      type: object
+      required: [messageId]
+      properties:
+        messageId:
+          type: string
+    timeout: 30s
+    idempotent: false
+
+triggers:
+  message.received:
+    method: POST
+    path: /hooks/qq/message-received
+    signature: hmac-sha256
+    window: 5m
+    secret: QQ_WEBHOOK_SECRET
+    input:
+      type: object
+      required: [eventId, messageId, text]
+      properties:
+        eventId:
+          type: string
+        messageId:
+          type: string
+        text:
+          type: string

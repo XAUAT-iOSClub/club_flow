@@ -1,5 +1,5 @@
 import type { Connector } from '../../generated/prisma/client.js';
-import { withTransaction } from '../../infra/db.js';
+import { withTransaction, type Db } from '../../infra/db.js';
 
 export interface ConnectorVersionReference {
   workflowId: string;
@@ -75,6 +75,66 @@ function parseUses(uses: string): ParsedUses | null {
 /** 事务超时：含 FOR UPDATE + jsonb_each 全表扫冻结 DSL，15s 足以扛首版规模 */
 const DELETE_CONNECTOR_TIMEOUT_MS = 15_000;
 
+/**
+ * 列出引用某个连接器版本的冻结工作流步骤。只读；用于详情页影响面与删除确认。
+ * 找不到连接器版本时抛 {@link ConnectorVersionNotFoundError}。
+ */
+export async function listConnectorVersionReferences(
+  connectorId: string,
+  version: number,
+): Promise<ConnectorVersionReference[]> {
+  return withTransaction(async (tx) => {
+    const locked = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id
+      FROM connectors
+      WHERE id = ${connectorId} AND version = ${version}
+      FOR UPDATE
+    `;
+    if (locked.length === 0) {
+      throw new ConnectorVersionNotFoundError(connectorId, version);
+    }
+    return loadReferences(tx, connectorId, version);
+  }, { timeout: DELETE_CONNECTOR_TIMEOUT_MS });
+}
+
+async function loadReferences(
+  tx: Db,
+  connectorId: string,
+  version: number,
+): Promise<ConnectorVersionReference[]> {
+  const usesRows = await tx.$queryRaw<ConnectorUseRow[]>`
+    SELECT
+      wv.workflow_id AS "workflowId",
+      wv.id AS "workflowVersionId",
+      wv.version AS "workflowVersion",
+      step.key AS "stepId",
+      step.value->>'uses' AS "uses"
+    FROM workflow_versions AS wv
+    CROSS JOIN LATERAL jsonb_each(
+      CASE
+        WHEN jsonb_typeof(wv.dsl->'steps') = 'object' THEN wv.dsl->'steps'
+        ELSE '{}'::jsonb
+      END
+    ) AS step
+    WHERE jsonb_typeof(step.value->'uses') = 'string'
+  `;
+
+  const references: ConnectorVersionReference[] = [];
+  for (const row of usesRows) {
+    const parsed = parseUses(row.uses);
+    if (parsed?.connectorId !== connectorId || parsed.version !== version) continue;
+    references.push({
+      workflowId: row.workflowId,
+      workflowVersionId: row.workflowVersionId,
+      workflowVersion: row.workflowVersion,
+      stepId: row.stepId,
+      actionKey: parsed.actionKey,
+      uses: row.uses,
+    });
+  }
+  return references;
+}
+
 export async function deleteConnectorVersion(connectorId: string, version: number): Promise<Connector> {
   return withTransaction(async (tx) => {
     const locked = await tx.$queryRaw<Array<{ id: string }>>`
@@ -87,36 +147,7 @@ export async function deleteConnectorVersion(connectorId: string, version: numbe
       throw new ConnectorVersionNotFoundError(connectorId, version);
     }
 
-    const usesRows = await tx.$queryRaw<ConnectorUseRow[]>`
-      SELECT
-        wv.workflow_id AS "workflowId",
-        wv.id AS "workflowVersionId",
-        wv.version AS "workflowVersion",
-        step.key AS "stepId",
-        step.value->>'uses' AS "uses"
-      FROM workflow_versions AS wv
-      CROSS JOIN LATERAL jsonb_each(
-        CASE
-          WHEN jsonb_typeof(wv.dsl->'steps') = 'object' THEN wv.dsl->'steps'
-          ELSE '{}'::jsonb
-        END
-      ) AS step
-      WHERE jsonb_typeof(step.value->'uses') = 'string'
-    `;
-
-    const references: ConnectorVersionReference[] = [];
-    for (const row of usesRows) {
-      const parsed = parseUses(row.uses);
-      if (parsed?.connectorId !== connectorId || parsed.version !== version) continue;
-      references.push({
-        workflowId: row.workflowId,
-        workflowVersionId: row.workflowVersionId,
-        workflowVersion: row.workflowVersion,
-        stepId: row.stepId,
-        actionKey: parsed.actionKey,
-        uses: row.uses,
-      });
-    }
+    const references = await loadReferences(tx, connectorId, version);
 
     if (references.length > 0) {
       throw new ConnectorVersionInUseError(connectorId, version, references);

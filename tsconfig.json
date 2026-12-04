@@ -13,6 +13,8 @@
     "packages/*/src/**/*.ts",
     "packages/*/tests/**/*.ts",
     "packages/*/prisma.config.ts",
-    "packages/*/vitest.config.ts"
+    "packages/*/vitest.config.ts",
+    "packages/*/vitest.unit.config.ts",
+    "packages/*/vitest.integration.config.ts"
   ]
 }
