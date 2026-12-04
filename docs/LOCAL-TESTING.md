@@ -9,7 +9,7 @@
 
 **必须本地做：**
 
-1. `typecheck`、构建、55 个单元测试（鉴权矩阵、manifest 校验、密钥、幂等、路由）。
+1. `typecheck`、构建、64 个单元测试（鉴权矩阵、manifest 校验、密钥、幂等、路由）。
 2. 在本地 PostgreSQL 上跑迁移，确认 `connectors.source_yaml` 能建出来。
 3. 集成测试：注册连接器、`source_yaml` 同事务落库、幂等重放、引用查询、删除。
 4. 启动真实进程，用本地签发的 JWT 手测 `/auth/me`、401/403、admin-only。
@@ -74,7 +74,7 @@ npm run test:local
 1. 构建 schema 包
 2. `prisma generate`
 3. `npm run typecheck`
-4. 55 个单元测试
+4. 64 个单元测试
 5. `npm run build`
 6. 如果 Docker 可用：起本地 PG → 迁移 `clubflow` 与 `clubflowtest` → 集成测试
 7. 如果 Docker 不可用：明确提示并跳过集成测试（不算失败）
@@ -116,7 +116,7 @@ cd C:\Users\74827\Desktop\club_flow
 node scripts/local-auth-fixture.mjs
 ```
 
-它会在 `.local/tokens/` 生成：
+它会在 `.local/tokens/` 生成下列合成令牌；所有令牌（含 service）均写入 `nbf` 与 `exp`，两项缺失时引擎返回 401。默认时钟容差仍为 60 秒：
 
 | 文件 | 身份 | rank | 预期 |
 |---|---|---|---|
@@ -240,14 +240,14 @@ node scripts/manual-layer4.mjs
 
 | 类别 | 必测 |
 |---|---|
-| 鉴权 | 无 token 401；admin 200；member 200 但连接器/密钥 403；member10 403；service 403；错误 issuer/audience/过期/`alg=none`/HS256 见单测 |
+| 鉴权 | 无 token 401；admin 200；member 200 但连接器/密钥 403；member10 403；service 403；缺失 exp/nbf、过期/未来窗口、60 秒容差边界、错误 issuer/audience/`alg=none`/HS256 见单测 |
 | 连接器校验 | 合法模板通过；缺 `apiVersion`、非法 id、绝对 URL path、IP 白名单、缺失 secret、版本跳号、trigger 缺 `eventId` 均失败 |
 | 连接器注册 | 版本 1；再次注册必须版本 2；详情返回 `yaml` 原文（注释保留）；`PUT` 405 |
 | 幂等 | 同 key 同 body 重放不新增；同 key 不同 body 409 |
 | 删除保护 | 有冻结工作流引用时 409 + references；无引用可删（集成用例） |
 | 密钥 | 写入后查库只有 bytea；列表无值；轮换要 `confirmName`；删除 405 |
 | 数据 | `connectors.source_yaml` 列存在；`manifest` 是规范化 JSON |
-| 构建 | `npm run typecheck`、`npm run build`、55 单测全绿 |
+| 构建 | `npm run typecheck`、`npm run build`、64 单测全绿 |
 
 ## 8. 常见问题
 

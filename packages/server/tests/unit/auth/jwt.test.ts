@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { SignJWT, exportJWK, generateKeyPair } from 'jose';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '../../../src/http/errors.js';
 import { createTokenVerifier } from '../../../src/modules/auth/jwt.js';
 import { ROLE_CLAIM } from '../../../src/modules/auth/roles.js';
@@ -25,16 +25,22 @@ const baseClaims = {
 
 async function sign(
   claims: Record<string, unknown> = baseClaims,
-  options: { issuer?: string; audience?: string; expiresIn?: number | string } = {},
+  options: {
+    issuer?: string;
+    audience?: string;
+    expiresIn?: number | string | null;
+    notBefore?: number | string | null;
+  } = {},
 ): Promise<string> {
-  return new SignJWT(claims)
+  const jwt = new SignJWT(claims)
     .setProtectedHeader({ alg: 'RS256', kid: 'test-kid' })
     .setIssuer(options.issuer ?? 'https://issuer.example')
     .setAudience(options.audience ?? 'clubflow')
     .setSubject('20240001')
-    .setIssuedAt()
-    .setExpirationTime(options.expiresIn ?? '5m')
-    .sign(privateKey);
+    .setIssuedAt();
+  if (options.notBefore !== null) jwt.setNotBefore(options.notBefore ?? '0s');
+  if (options.expiresIn !== null) jwt.setExpirationTime(options.expiresIn ?? '5m');
+  return jwt.sign(privateKey);
 }
 
 async function expectReject(promise: Promise<unknown>, statusCode: number): Promise<void> {
@@ -46,9 +52,65 @@ async function expectReject(promise: Promise<unknown>, statusCode: number): Prom
   }
   expect(error).toBeInstanceOf(AppError);
   expect((error as AppError).statusCode).toBe(statusCode);
+  if (statusCode === 401) expect((error as AppError).code).toBe('CF-4010');
 }
 
 describe('JWT 验签', () => {
+  beforeEach(() => {
+    // 只固定 Date；签名与验签仍使用真实异步加密。
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-04T00:00:00.000Z'));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+  describe.each([
+    { label: '用户', claims: baseClaims },
+    { label: '合成 service', claims: { usage: 'access', scope: 'flow.invoke' } },
+  ])('$label 时间声明必填', ({ claims }) => {
+    it('缺失 exp 返回统一 401', async () => {
+      await expectReject(verifier(await sign(claims, { expiresIn: null })), 401);
+    });
+
+    it('缺失 nbf 返回统一 401', async () => {
+      await expectReject(verifier(await sign(claims, { notBefore: null })), 401);
+    });
+  });
+
+  it.each([
+    { label: 'exp 在容差内', expiresOffset: -59, nbfOffset: -300 },
+    { label: 'nbf 恰好在容差边界', expiresOffset: 300, nbfOffset: 60 },
+  ])('接受 $label 的时间窗', async ({ expiresOffset, nbfOffset }) => {
+    await expect(verifier(await sign(baseClaims, {
+      expiresIn: nowSeconds() + expiresOffset,
+      notBefore: nowSeconds() + nbfOffset,
+    }))).resolves.toMatchObject({ role: 'admin' });
+  });
+
+  it('nbf 超出默认 60 秒容差一秒时拒绝', async () => {
+    await expectReject(verifier(await sign(baseClaims, { notBefore: nowSeconds() + 61 })), 401);
+  });
+
+  it.each([
+    { label: 'exp 已过期', expiresOffset: -1, nbfOffset: -300 },
+    { label: 'nbf 尚未生效', expiresOffset: 300, nbfOffset: 1 },
+  ])('显式零容差时拒绝 $label', async ({ expiresOffset, nbfOffset }) => {
+    const strictVerifier = createTokenVerifier({
+      issuer: 'https://issuer.example',
+      audience: 'clubflow',
+      jwks: { keys: [publicJwk] },
+      clockToleranceSeconds: 0,
+    });
+    await expectReject(strictVerifier(await sign(baseClaims, {
+      expiresIn: nowSeconds() + expiresOffset,
+      notBefore: nowSeconds() + nbfOffset,
+    })), 401);
+  });
+
   it('接受有效 RS256 token 并映射 admin', async () => {
     const identity = await verifier(await sign());
     expect(identity.sub).toBe('20240001');
@@ -94,6 +156,7 @@ describe('JWT 验签', () => {
         sub: '20240001',
         iss: 'https://issuer.example',
         aud: 'clubflow',
+        nbf: Math.floor(Date.now() / 1000),
         exp: Math.floor(Date.now() / 1000) + 300,
       }),
     ).toString('base64url');
@@ -106,6 +169,7 @@ describe('JWT 验签', () => {
       .setIssuer('https://issuer.example')
       .setAudience('clubflow')
       .setSubject('20240001')
+      .setNotBefore('0s')
       .setExpirationTime('5m')
       .sign(new TextEncoder().encode('secret'));
     await expectReject(verifier(hsToken), 401);

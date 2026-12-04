@@ -42,6 +42,7 @@ export function createTokenVerifier(options: TokenVerifierOptions): TokenVerifie
         algorithms: ['RS256'],
         issuer: options.issuer,
         audience: options.audience,
+        requiredClaims: ['exp', 'nbf'],
         clockTolerance: options.clockToleranceSeconds ?? 60,
       });
       payload = result.payload;
